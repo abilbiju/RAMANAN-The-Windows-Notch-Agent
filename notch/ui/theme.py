@@ -39,6 +39,14 @@ class G:
     DELETE = ""
     BOLT = ""
     WARNING = ""
+    STOPWATCH = ""
+    WIFI = ""
+    ETHERNET = ""
+    BLUETOOTH = ""
+    PICTURE = ""
+    RESET = ""
+    ADD = ""
+    REMOVE = ""
 
 
 _icon_family = None

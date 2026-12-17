@@ -1,4 +1,4 @@
-"""The expanded notch: Now Playing, File Shelf and Mirror tabs."""
+"""The expanded notch: Now Playing, File Shelf, Mirror and Timer tabs."""
 
 import json
 import logging
@@ -16,7 +16,8 @@ from ..services.audio import output_devices, set_output_device
 from ..services.lyrics import line_at
 from ..services.media import current_position
 from .theme import FG, MENU_STYLE, SUB, G, text_font
-from .widgets import AlbumArt, Bar, GlyphButton, IconSlot, PrivacyDots, TextLabel, Visualizer
+from .timer import TimerPage
+from .widgets import AlbumArt, Bar, GlyphButton, IconSlot, PrivacyDots, TextLabel, Visualizer, fmt_time
 
 log = logging.getLogger(__name__)
 
@@ -32,13 +33,6 @@ def dark_menu(parent=None):
     menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
     menu.setAttribute(Qt.WA_TranslucentBackground)
     return menu
-
-
-def fmt_time(seconds):
-    seconds = int(max(seconds, 0))
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
 def show_in_folder(path):
@@ -441,7 +435,9 @@ class MirrorPage(QWidget):
 
 
 class ExpandedView(QWidget):
-    TABS = ((G.HOME, "Now playing"), (G.FOLDER, "File shelf"), (G.CAMERA, "Mirror"))
+    # Appended, not inserted: the saved "Opens on" setting stores these indexes.
+    TABS = ((G.HOME, "Now playing"), (G.FOLDER, "File shelf"), (G.CAMERA, "Mirror"),
+            (G.STOPWATCH, "Timer, stopwatch & Pomodoro"))
 
     def __init__(self, win, parent=None):
         super().__init__(parent)
@@ -477,7 +473,8 @@ class ExpandedView(QWidget):
         self.media = MediaPage(win)
         self.shelf = ShelfPage(win)
         self.mirror = MirrorPage()
-        for page in (self.media, self.shelf, self.mirror):
+        self.timer = TimerPage(win.timer)
+        for page in (self.media, self.shelf, self.mirror, self.timer):
             self.stack.addWidget(page)
         lay.addWidget(self.stack, 1)
         self.group.idClicked.connect(self.showTab)

@@ -57,7 +57,7 @@ tributes to these characters:
 | Aadu Thoma | *Spadikam* (1995) | the film's producers |
 | Mr. Bean | *Mr. Bean* (1990) | Tiger Aspect Productions |
 | Jack Sparrow | *Pirates of the Caribbean* | Disney |
-| Spider-Man, Iron Man, Deadpool | Marvel comics and films | Marvel / Disney |
+| Spider-Man, Iron Man, Deadpool, Doctor Doom | Marvel comics and films | Marvel / Disney |
 | Batman, The Joker | DC comics and films | DC / Warner Bros. Discovery |
 
 All character names and likenesses are trademarks or copyrights of their respective

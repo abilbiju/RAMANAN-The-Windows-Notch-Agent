@@ -8,6 +8,13 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from .theme import FG, GREEN, ORANGE, RED, SUB, TRACK, G, icon_font, text_font
 
 
+def fmt_time(seconds):
+    seconds = int(max(seconds, 0))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 class GlyphButton(QAbstractButton):
     def __init__(self, glyph, size=32, glyph_px=16, tooltip="", parent=None):
         super().__init__(parent)
@@ -35,6 +42,40 @@ class GlyphButton(QAbstractButton):
         p.setPen(self.color if self.isEnabled() else SUB.darker(160))
         p.setFont(icon_font(self.glyph_px))
         p.drawText(self.rect(), Qt.AlignCenter, self.glyph)
+
+
+class ChipButton(QAbstractButton):
+    """Small rounded text button; checkable ones work as a segmented picker."""
+
+    def __init__(self, text, px=12, tooltip="", parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.accent = FG
+        self.setFont(text_font(px, QFont.Weight.Medium))
+        self.setFixedHeight(self.fontMetrics().height() + 10)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tooltip)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 20, self.height())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(Qt.NoPen)
+        if self.isChecked():
+            p.setBrush(QColor(255, 255, 255, 52))
+        elif self.isEnabled() and self.underMouse():
+            p.setBrush(QColor(255, 255, 255, 40 if self.isDown() else 24))
+        else:
+            p.setBrush(QColor(255, 255, 255, 12))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setPen(FG if self.isEnabled() else SUB.darker(160))
+        p.setFont(self.font())
+        p.drawText(self.rect(), Qt.AlignCenter, self.text())
 
 
 class TextLabel(QWidget):

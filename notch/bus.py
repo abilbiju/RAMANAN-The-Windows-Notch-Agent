@@ -17,3 +17,6 @@ class Bus(QObject):
     download_done = Signal(str, str)  # file name, full path
     fullscreen = Signal(bool)         # a fullscreen app / presentation is active
     update = Signal(object)           # {"state": ..., "version", "page", "download", "notes"} from UpdateChecker
+    network = Signal(object)          # {"online": bool, "kind": "wifi" | "ethernet" | None, "name": str}
+    bluetooth = Signal(object)        # sorted names of connected Bluetooth devices
+    screenshot = Signal(str)          # path of a screenshot Windows just saved

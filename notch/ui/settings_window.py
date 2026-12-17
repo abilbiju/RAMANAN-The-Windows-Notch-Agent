@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFormLayout, 
 from .. import APP_NAME, REPO, VERSION
 from ..settings import DEFAULTS, autostart_enabled, set_autostart
 from .cast import CAST
+from .window import screen_label
 
 STYLE = """
 QWidget { background: #1c1c1e; color: #f5f5f7; font: 13px 'Segoe UI'; }
@@ -163,11 +164,16 @@ class SettingsWindow(QWidget):
         restart = QPushButton("Restart to apply size")
         restart.clicked.connect(self.restart_requested)
         form.addRow("", restart)
-        screens = [("Primary display", "")] + [(s.name(), s.name()) for s in QGuiApplication.screens()]
+        screens = [("Primary display", ""), ("Follow the mouse", "@mouse"), ("Follow the active window", "@active")]
+        screens += [(screen_label(s), s.name()) for s in QGuiApplication.screens()]
         form.addRow("Display", self._combo("display", screens))
+        form.addRow(self._hint("Following moves the notch to whichever screen you're working on. It waits "
+                               "until the notch is closed before it moves."))
 
         self._section(form, "Surface")
-        form.addRow("Notch surface", self._combo("surface", [("Black", "black"), ("Glass", "glass")]))
+        form.addRow("Notch surface", self._combo("surface", [
+            ("Black", "black"), ("Glass (see-through)", "glass"), ("Ocean (deep navy)", "ocean"),
+            ("Neon (glowing accent outline)", "neon")]))
         form.addRow("Glass tint", self._slider("glass_tint", 10, 95, lambda v: f"{v}%"))
         form.addRow("", self._check("glass_blur", "Frost what's behind the glass"))
         form.addRow(self._hint("Frosting hides the notch from screenshots and screen recordings, "
@@ -185,7 +191,9 @@ class SettingsWindow(QWidget):
 
         self._section(form, "Mascot")
         form.addRow("Character", self._combo("mascot", [
-            (f"{c.name} ({c.source})", c.key) for c in CAST] + [("None", "none")]))
+            (f"{c.name} ({c.source})", c.key) for c in CAST if not c.special] + [
+            (f"★ {c.name} ({c.source}) · special edition", c.key) for c in CAST if c.special] + [
+            ("None", "none")]))
         form.addRow(self._hint("Your character stands in the resting notch with something drifting past, "
                                "dances in the now-playing pill when music plays and now and then shows off "
                                "a signature move. They nap when you're away, sweat on low battery, party "
@@ -218,8 +226,15 @@ class SettingsWindow(QWidget):
         form.addRow("Hover delay", self._slider("hover_delay", 0, 600, lambda v: f"{v} ms"))
         form.addRow("HUD duration", self._slider("hud_duration", 5, 30, lambda v: f"{v:.1f}×", 10))
         form.addRow("Opens on", self._combo("default_tab", [
-            ("Now playing", 0), ("File shelf", 1), ("Mirror", 2)]))
+            ("Now playing", 0), ("File shelf", 1), ("Mirror", 2), ("Timer", 3)]))
         form.addRow(self._check("show_mirror", "Show the Mirror (webcam) tab"))
+        form.addRow(self._check("hotkey", "Ctrl+Alt+N opens and closes the notch"))
+
+        self._section(form, "Timer")
+        form.addRow(self._check("timer_sound", "Play a chime when a timer or Pomodoro phase ends"))
+        form.addRow(self._hint("The Timer tab has a countdown, a stopwatch and Pomodoro (25 minutes of focus, "
+                               "5 minute breaks, a long break after four rounds). While one runs, the notch "
+                               "shows it as a live pill."))
 
         self._section(form, "Media")
         form.addRow(self._check("compact_media", "Show the now-playing pill while music plays"))
@@ -237,7 +252,11 @@ class SettingsWindow(QWidget):
                            ("hud_locks", "Caps Lock and Num Lock"), ("hud_focus", "Do Not Disturb"),
                            ("hud_battery", "Charging, unplugging and low battery"),
                            ("hud_privacy", "Camera and microphone use"),
-                           ("hud_downloads", "Download progress and completion")):
+                           ("hud_downloads", "Download progress and completion"),
+                           ("hud_timer", "Running timers and when time's up"),
+                           ("hud_network", "Wi-Fi changes, going offline and back online"),
+                           ("hud_bluetooth", "Bluetooth devices connecting and disconnecting"),
+                           ("hud_screenshots", "Screenshots, with a thumbnail")):
             form.addRow(self._check(key, label))
         form.addRow(self._hint("Camera and microphone dots stay visible even when the HUD is turned off."))
         return page

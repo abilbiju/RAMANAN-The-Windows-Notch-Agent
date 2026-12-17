@@ -16,6 +16,8 @@ from .services.audio import Audio
 from .services.downloads import Downloads
 from .services.lyrics import Lyrics
 from .services.media import MediaService
+from .services.network import Bluetooth, Network
+from .services.screenshots import Screenshots
 from .services.system import Battery, FocusAssist, Fullscreen, LockKeys, Privacy, brightness_watcher
 from .services.updates import UpdateChecker
 from .settings import DEFAULTS, Settings
@@ -71,9 +73,15 @@ def _demo(bus):
         lambda: bus.privacy.emit({"camera": [], "mic": []}),
         lambda: bus.lock_key.emit("Caps Lock", False),
         lambda: bus.focus.emit(0),
+        lambda: bus.network.emit({"online": False, "kind": "wifi", "name": "Home Wi-Fi"}),
+        lambda: bus.network.emit({"online": True, "kind": "wifi", "name": "Home Wi-Fi"}),
+        lambda: bus.bluetooth.emit(["WH-1000XM5"]),
+        lambda: bus.bluetooth.emit([]),
     ]
     bus.privacy.emit({"camera": [], "mic": []})
     bus.battery.emit(64, True)
+    bus.network.emit({"online": True, "kind": "wifi", "name": "Home Wi-Fi"})
+    bus.bluetooth.emit([])
     for i, fire in enumerate(events):
         QTimer.singleShot(1500 + i * 2400, fire)
 
@@ -150,6 +158,9 @@ def main():
                 Fullscreen(bus), Downloads(bus), brightness_watcher(bus), updates]
     if args.demo:
         _demo(bus)
+    else:  # in the demo the fake network / Bluetooth states would be overwritten by the real ones
+        services += [Network(bus), Bluetooth(bus)]
+    services.append(Screenshots(bus))
     for service in services:
         service.start()
     window.show()
@@ -161,7 +172,8 @@ def main():
     title = menu.addAction(f"{APP_NAME} is running")
     title.setEnabled(False)
     menu.addSeparator()
-    menu.addAction("Open notch", lambda: window.open(settings.get("default_tab")))
+    menu.addAction("Open notch", lambda: window.open(settings.get("default_tab"), sticky=True))
+    menu.addAction("Start a 25 minute focus", lambda: (window.timer.setMode("pomodoro"), window.timer.start()))
     toggle = menu.addAction("Hide notch")
     toggle.triggered.connect(lambda: window.set_user_hidden(not window.user_hidden))
     menu.aboutToShow.connect(lambda: toggle.setText("Show notch" if window.user_hidden else "Hide notch"))
@@ -171,7 +183,8 @@ def main():
     menu.addAction(f"Quit {APP_NAME}", app.quit)
     tray.setContextMenu(menu)
     tray.activated.connect(lambda reason: open_settings() if reason == QSystemTrayIcon.DoubleClick
-                           else window.open(settings.get("default_tab")) if reason == QSystemTrayIcon.Trigger
+                           else window.open(settings.get("default_tab"), sticky=True)
+                           if reason == QSystemTrayIcon.Trigger
                            else None)
     tray.show()
 

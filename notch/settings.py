@@ -14,11 +14,11 @@ DEFAULTS = {
     "accent_mode": "artwork",   # artwork | custom
     "accent_color": "#0a84ff",
     "visualizer": True,
-    "surface": "black",         # black | glass: how the notch body is painted
+    "surface": "black",         # black | glass | ocean | neon: how the notch body is painted
     "glass_tint": 55,           # glass darkness, percent (higher = easier to read, less see-through)
     "glass_blur": True,         # frost what's behind the glass (hides the notch from screen captures)
     "mascot": "ramanan",        # a cast key (notch/ui/cast.py) | none: pixel character living in the notch
-    "display": "",              # screen name; "" = primary
+    "display": "",              # screen name; "" = primary, "@mouse" / "@active" follow the mouse / active window
     "dock_edge": "top",         # top | bottom | left | right | float
     "dock_pos": 0.5,            # position along the docked edge (0..1)
     "float_x": 0.5,             # floating bubble centre, fraction of the screen
@@ -33,6 +33,8 @@ DEFAULTS = {
     "show_mirror": True,
     "lyrics": True,
     "check_updates": True,      # look for new releases on GitHub every few hours
+    "hotkey": True,             # Ctrl+Alt+N opens / closes the notch
+    "timer_sound": True,        # chime when a timer or Pomodoro phase ends
     # which HUDs / live activities to show
     "hud_volume": True,
     "hud_brightness": True,
@@ -42,6 +44,10 @@ DEFAULTS = {
     "hud_privacy": True,
     "hud_downloads": True,
     "hud_track": True,
+    "hud_timer": True,          # live timer pill + "time's up"
+    "hud_network": True,
+    "hud_bluetooth": True,
+    "hud_screenshots": True,
 }
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

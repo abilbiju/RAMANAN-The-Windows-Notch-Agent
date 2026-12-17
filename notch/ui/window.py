@@ -2,13 +2,16 @@
 what to show, and the mapping from system events to HUDs."""
 
 import ctypes
+import ctypes.wintypes
 import logging
 import os
 import time
+import winsound
+from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QTransform)
+from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QImage, QImageReader, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QTransform)
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QWidget
 
 from .. import APP_NAME
@@ -16,6 +19,7 @@ from .expanded import DATA_DIR, ExpandedView, dark_menu, show_in_folder
 from .cast import character
 from .mascot import Mood
 from .theme import BG, BLUE, FG, GREEN, ORANGE, PURPLE, RED, SUB, YELLOW, G
+from .timer import TimerModel
 from .views import CompactView, HudView, IdleView
 from .widgets import accent_from_image
 
@@ -27,8 +31,57 @@ SIZES = {
     "compact": (300, 34, 17),
     "hud": (370, 56, 22),
     "activity": (380, 56, 22),
+    "timer": (380, 56, 22),
     "expanded": (520, 170, 26),
 }
+FOLLOW_MOUSE, FOLLOW_ACTIVE = "@mouse", "@active"  # "display" values that move with you
+WM_HOTKEY, HOTKEY_ID = 0x0312, 1
+MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x1, 0x2, 0x4000
+STICKY_OPEN = 5.0  # seconds a tray / hotkey open stays up before the cursor arrives
+MEDIA = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Media"
+CHIME, SOFT_CHIME = MEDIA / "Alarm01.wav", MEDIA / "Windows Notify Calendar.wav"
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.wintypes.DWORD), ("rcMonitor", ctypes.wintypes.RECT),
+                ("rcWork", ctypes.wintypes.RECT), ("dwFlags", ctypes.wintypes.DWORD)]
+
+
+def active_window_screen():
+    """The screen holding the foreground window. Win32 gives physical pixels
+    while Qt screens keep their native top-left but scale their size, so
+    compare against each screen's native rectangle."""
+    user32 = ctypes.windll.user32
+    monitor = user32.MonitorFromWindow(user32.GetForegroundWindow(), 2)  # MONITOR_DEFAULTTONEAREST
+    info = _MonitorInfo(ctypes.sizeof(_MonitorInfo))
+    if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return None
+    r = info.rcMonitor
+    cx, cy = (r.left + r.right) / 2, (r.top + r.bottom) / 2
+    for screen in QApplication.screens():
+        g, dpr = screen.geometry(), screen.devicePixelRatio()
+        if g.x() <= cx < g.x() + g.width() * dpr and g.y() <= cy < g.y() + g.height() * dpr:
+            return screen
+    return None
+
+
+def screen_label(screen):
+    """'Legion 24-10 · 1920×1080 (primary)' rather than '\\\\.\\DISPLAY1'."""
+    model = screen.model().strip() or screen.manufacturer().strip()  # EDID makers are often junk ("Inc")
+    size = screen.size() * screen.devicePixelRatio()
+    label = f"{model or screen.name()} · {size.width()}×{size.height()}"
+    return label + (" (primary)" if screen == QApplication.primaryScreen() else "")
+
+
+def play_sound(path):
+    flags = winsound.SND_ASYNC | winsound.SND_NODEFAULT
+    try:
+        if path.exists():
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | flags)
+        else:
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    except RuntimeError:
+        log.warning("could not play %s", path)
 EAR = 10       # concave flare where the notch meets the screen edge
 SPRING_ROOM = 24  # spare window space so the overshoot isn't clipped
 SNAP_DISTANCE = 70  # release this close to a screen edge to dock there
@@ -141,12 +194,41 @@ class Surface(QWidget):
         # "invisible" resting notch can still be hovered open.
         invisible = self.win.mode == "idle" and self.win.idle_style() == "invisible"
         path = self._path()
+        style = self.win.settings.get("surface")
         if invisible:
             p.fillPath(path, QColor(0, 0, 0, 1))
-        elif self.glass():
+        elif style == "glass":
             self._paint_glass(p, path)
+        elif style == "ocean":
+            self._paint_ocean(p, path)
+        elif style == "neon":
+            p.fillPath(path, BG)
+            self._paint_neon(p, path)
         else:
             p.fillPath(path, BG)
+
+    def _paint_ocean(self, p, path):
+        """Deep navy, the website's palette, lighter where the light comes in."""
+        rect = QRectF(self.rect())
+        water = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        water.setColorAt(0.0, QColor("#0e2c47"))
+        water.setColorAt(1.0, QColor("#06131f"))
+        p.fillPath(path, water)
+        p.setPen(QPen(QColor(111, 168, 181, 70), 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+    def _paint_neon(self, p, path):
+        """Black body with a glowing outline in the accent colour."""
+        color = QColor(self.win.accent)
+        if color == FG:  # nothing playing: no artwork colour yet
+            color = QColor(self.win.settings.get("accent_color"))
+        p.setBrush(Qt.NoBrush)
+        for width, alpha in ((7, 28), (4, 60), (1.6, 255)):
+            glow = QColor(color)
+            glow.setAlpha(alpha)
+            p.setPen(QPen(glow, width))
+            p.drawPath(path)
 
     def _paint_glass(self, p, path):
         tint = _clamp(self.win.settings.get("glass_tint"), 10, 95) / 100
@@ -263,16 +345,22 @@ class NotchWindow(QWidget):
         self.user_hidden = False
         self.open_settings = None  # set by the app
         self._outside_since = None
+        self._sticky_until = 0.0
+        self.network = None
+        self.bluetooth = None
+        self._hotkey = False
 
         self.surface = Surface(self)
         self.mood = Mood(bus)
+        self.timer = TimerModel(self)
         self.idle_view = IdleView(self.level_source, self.mood, self.surface)
         self.compact_view = CompactView(self.level_source, self.mood, self.surface)
         self.hud_view = HudView(self.surface)
         self.activity_view = HudView(self.surface)
+        self.timer_view = HudView(self.surface)
         self.expanded_view = ExpandedView(self, self.surface)
         self.views = {"idle": self.idle_view, "compact": self.compact_view, "hud": self.hud_view,
-                      "activity": self.activity_view, "expanded": self.expanded_view}
+                      "activity": self.activity_view, "timer": self.timer_view, "expanded": self.expanded_view}
         for view in self.views.values():
             view.hide()
 
@@ -287,7 +375,14 @@ class NotchWindow(QWidget):
         self._hud_timer = QTimer(self, singleShot=True, timeout=self._hud_done)
         self._linger = QTimer(self, singleShot=True, interval=4000, timeout=self._resolve)
         self._watch = QTimer(self, interval=120, timeout=self._watch_cursor)
+        self._follow = QTimer(self, interval=400, timeout=self._follow_screen)
+        self._placed_on = None
 
+        self.timer.changed.connect(self.on_timer)
+        self.timer.finished.connect(self.on_timer_done)
+        bus.network.connect(self.on_network)
+        bus.bluetooth.connect(self.on_bluetooth)
+        bus.screenshot.connect(self.on_screenshot)
         bus.media.connect(self.on_media)
         bus.lyrics.connect(self.on_lyrics)
         bus.volume.connect(self.on_volume)
@@ -307,9 +402,10 @@ class NotchWindow(QWidget):
         app.screenRemoved.connect(lambda _: QTimer.singleShot(0, self.place))
         app.primaryScreenChanged.connect(lambda _: self.place())
         settings.changed.connect(self.on_setting)
-        for key in ("hover_delay", "visualizer", "show_mirror", "accent_mode", "mascot", "surface"):
+        for key in ("hover_delay", "visualizer", "show_mirror", "accent_mode", "mascot", "surface", "hotkey"):
             self.on_setting(key)
         self.place()
+        self._apply_follow()
         self._set_mode("idle", instant=True)
 
     # ---- settings -------------------------------------------------------------
@@ -334,6 +430,7 @@ class NotchWindow(QWidget):
             if not self.window_dragging:  # dragging saves these itself
                 edge = self.edge
                 self._load_position()
+                self._apply_follow()
                 self.place()
                 if edge != self.edge:
                     self._apply_idle_style()
@@ -349,6 +446,40 @@ class NotchWindow(QWidget):
             self._resolve()
         elif key in ("surface", "glass_blur", "glass_tint"):
             self._apply_surface()
+        elif key == "hotkey":
+            self._apply_hotkey()
+        elif key == "hud_timer":
+            self._resolve()
+
+    def _apply_hotkey(self):
+        user32, hwnd = ctypes.windll.user32, int(self.winId())
+        want = self.settings.get("hotkey")
+        if want and not self._hotkey:
+            self._hotkey = bool(user32.RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                                                      ord("N")))
+            if not self._hotkey:
+                log.warning("Ctrl+Alt+N is taken by another app; hotkey not registered")
+        elif not want and self._hotkey:
+            user32.UnregisterHotKey(hwnd, HOTKEY_ID)
+            self._hotkey = False
+
+    def nativeEvent(self, event_type, message):
+        if event_type == b"windows_generic_MSG":
+            msg = ctypes.wintypes.MSG.from_address(int(message))
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                self.toggle_open()
+                return True, 0
+        return super().nativeEvent(event_type, message)
+
+    def toggle_open(self):
+        if self.mode == "expanded":
+            self.expanded = False
+            self._sticky_until = 0.0
+            self._resolve()
+            return
+        if self.user_hidden:
+            self.set_user_hidden(False)
+        self.open(self.settings.get("default_tab"), sticky=True)
 
     def _apply_surface(self):
         blur = self.settings.get("surface") == "glass" and self.settings.get("glass_blur")
@@ -382,6 +513,8 @@ class NotchWindow(QWidget):
             self.accent = accent_from_image(self.media_image)
         self.compact_view.setMedia(self.media, self.media_image, self.accent)
         self.expanded_view.media.setMedia(self.media, self.media_image, self.accent)
+        self.expanded_view.timer.setAccent(self.accent)
+        self.surface.update()  # the neon outline follows the accent
 
     def _mascot(self):
         return self.settings.get("mascot") != "none"
@@ -434,11 +567,30 @@ class NotchWindow(QWidget):
         s.set("display", self.screen_name)
 
     def _screen(self):
-        screens = {s.name(): s for s in QApplication.screens()}
-        return screens.get(self.screen_name) or QApplication.primaryScreen()
+        if self.window_dragging and self._placed_on is not None:
+            return self._placed_on  # while dragging, the screen under the cursor wins
+        if self.screen_name == FOLLOW_MOUSE:
+            target = QGuiApplication.screenAt(QCursor.pos())
+        elif self.screen_name == FOLLOW_ACTIVE:
+            target = active_window_screen()
+        else:
+            target = {s.name(): s for s in QApplication.screens()}.get(self.screen_name)
+        return target or self._placed_on or QApplication.primaryScreen()
+
+    def _apply_follow(self):
+        following = self.screen_name in (FOLLOW_MOUSE, FOLLOW_ACTIVE)
+        self._follow.start() if following else self._follow.stop()
+
+    def _follow_screen(self):
+        """Hop to the screen you're working on, but never while you're using the notch."""
+        if self.mode == "expanded" or self.window_dragging or self.holds:
+            return
+        if self._screen() is not self._placed_on:
+            self.place()
 
     def place(self):
         screen = self._screen()
+        self._placed_on = screen
         geo, avail = screen.geometry(), screen.availableGeometry()
         W, H = self.width(), self.height()
         edge = self.edge
@@ -483,7 +635,9 @@ class NotchWindow(QWidget):
         edge = nearest if gaps[nearest] < SNAP_DISTANCE else "float"
         fx = _clamp((pos.x() - geo.x()) / geo.width(), 0.0, 1.0)
         fy = _clamp((pos.y() - geo.y()) / geo.height(), 0.0, 1.0)
-        self.screen_name = screen.name()
+        self._placed_on = screen
+        if self.screen_name not in (FOLLOW_MOUSE, FOLLOW_ACTIVE):  # following keeps following
+            self.screen_name = screen.name()
         if edge == "float":
             self.float_pos = (fx, fy)
         else:
@@ -582,6 +736,8 @@ class NotchWindow(QWidget):
             mode = "expanded"
         elif self.hud_on:
             mode = "hud"
+        elif self.timer.running and self.settings.get("hud_timer"):
+            mode = "timer"
         elif self.downloads and self.settings.get("hud_downloads"):
             mode = "activity"
         elif (self.settings.get("compact_media") and self.media.get("active")
@@ -614,17 +770,24 @@ class NotchWindow(QWidget):
         if self._cursor_inside():
             self.open(self.settings.get("default_tab"))
 
-    def open(self, tab=None):
+    def open(self, tab=None, sticky=False):
+        """`sticky` is for opens from the tray or hotkey: the cursor is somewhere
+        else, so give it a few seconds to arrive before collapsing again."""
         if tab is not None:
             self.expanded_view.showTab(tab)
         self.expanded = True
+        if sticky:
+            self._sticky_until = time.monotonic() + STICKY_OPEN
         self._resolve()
 
     def _watch_cursor(self):
         if self._cursor_inside(6) or self.holds or self.dragging or QApplication.activePopupWidget():
             self._outside_since = None
+            self._sticky_until = 0.0  # it arrived: normal hover rules from here on
             return
         now = time.monotonic()
+        if now < self._sticky_until:
+            return
         if self._outside_since is None:
             self._outside_since = now
         elif now - self._outside_since > 0.35:
@@ -636,6 +799,8 @@ class NotchWindow(QWidget):
             action, self.hud_action = self.hud_action, None
             action()
             self._hud_done()
+        elif self.mode == "timer":
+            self.open(3)
         elif self.mode != "expanded":
             self.open(self.settings.get("default_tab"))
 
@@ -726,6 +891,8 @@ class NotchWindow(QWidget):
             self.media_image = image if image is not None and not image.isNull() else None
             if self.settings.get("accent_mode") == "artwork":
                 self.accent = accent_from_image(self.media_image)
+                self.expanded_view.timer.setAccent(self.accent)
+                self.surface.update()
         if prev.get("playing") and not snap.get("playing"):
             self._linger.start()
         self.compact_view.setMedia(snap, self.media_image, self.accent)
@@ -816,3 +983,60 @@ class NotchWindow(QWidget):
     def on_fullscreen(self, busy):
         self.fullscreen = busy
         self._apply_visibility()
+
+    def on_timer(self):
+        t = self.timer
+        if t.running:
+            color = {"focus": RED, "break": GREEN, "long": GREEN}[t.phase] if t.mode == "pomodoro" else \
+                BLUE if t.mode == "stopwatch" else ORANGE
+            progress = t.progress()
+            self.timer_view.setSpec(dict(icon=("glyph", G.STOPWATCH, color), title=t.title(), subtitle=t.detail(),
+                                         bar=None if progress is None else 1 - progress, color=color,
+                                         value=t.display()))
+        self._resolve()
+
+    def on_timer_done(self, title, detail):
+        pomodoro = self.timer.mode == "pomodoro"
+        if self.settings.get("timer_sound"):
+            play_sound(SOFT_CHIME if pomodoro else CHIME)
+        self.mood.celebrate()
+        self.show_hud("timer", ("glyph", G.STOPWATCH, GREEN), title, detail, value="" if pomodoro else "Done",
+                      value_color=GREEN, duration=4000 if pomodoro else 6000, action=lambda: self.open(3))
+
+    def on_network(self, state):
+        prev, self.network = self.network, state
+        if prev is None:
+            return
+        glyph = G.ETHERNET if state["kind"] == "ethernet" else G.WIFI
+        name = state["name"] if state["kind"] == "wifi" else "Ethernet"
+        if prev["online"] and not state["online"]:
+            self.show_hud("network", ("glyph", glyph, RED), "Offline", "No internet connection",
+                          value="●", value_color=RED, duration=3000)
+        elif state["online"] and not prev["online"]:
+            self.show_hud("network", ("glyph", glyph, GREEN), "Back online", name, duration=2400)
+        elif state["online"] and (state["kind"], state["name"]) != (prev["kind"], prev["name"]):
+            title = "Connected via Ethernet" if state["kind"] == "ethernet" else "Wi-Fi connected"
+            self.show_hud("network", ("glyph", glyph, BLUE), title, name if state["kind"] == "wifi" else "",
+                          duration=2400)
+
+    def on_bluetooth(self, names):
+        prev, self.bluetooth = self.bluetooth, set(names)
+        if prev is None:
+            return
+        joined, left = sorted(self.bluetooth - prev), sorted(prev - self.bluetooth)
+        if joined:
+            self.show_hud("bluetooth", ("glyph", G.BLUETOOTH, BLUE), ", ".join(joined), "Connected",
+                          value="●", value_color=BLUE, duration=2400)
+        elif left:
+            self.show_hud("bluetooth", ("glyph", G.BLUETOOTH, SUB), ", ".join(left), "Disconnected",
+                          duration=2000)
+
+    def on_screenshot(self, path):
+        reader = QImageReader(path)
+        size = reader.size()
+        if size.isValid():
+            reader.setScaledSize(size.scaled(96, 96, Qt.KeepAspectRatioByExpanding))
+        thumb = reader.read()
+        icon = ("image", thumb) if not thumb.isNull() else ("glyph", G.PICTURE, BLUE)
+        self.show_hud("screenshots", icon, "Screenshot saved", Path(path).name, value="Show", value_color=BLUE,
+                      duration=3500, action=lambda: show_in_folder(path))

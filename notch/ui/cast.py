@@ -45,6 +45,7 @@ class Character:
     tags: dict = field(default_factory=dict)       # tag -> {rows, face, prop, fx}
     signature: list = field(default_factory=list)  # (left, right, dx, dy, tilt, tag) per beat
     backdrop: tuple = None  # (rows, colors, count) drifting behind in the expanded notch
+    special: bool = False   # special-edition character, listed apart in Settings
 
     def __post_init__(self):
         rows = [*self.sprite, *self.armless.values()]
@@ -193,6 +194,10 @@ def _fx(img, kind, now, char, left, right):
                 for x, ch in enumerate(row):
                     if ch == "X":
                         mascot._put(img, x0 + x, y0 + y, color)
+    elif kind in ("sorcery", "sorcery2"):
+        _glow(img, _hand(right, True), "#c8ffd4", "#3ddc6a", now)
+        if kind == "sorcery2":
+            _glow(img, _hand(left, False), "#c8ffd4", "#3ddc6a", now + 0.04)
     elif kind == "pew":
         for pose, mirror in ((left, False), (right, True)):
             _glow(img, _hand(pose, mirror), "#fff3b0", "#ff9f0a", now)
@@ -836,7 +841,54 @@ DEADPOOL = Character(
     backdrop=(["..yyy.", ".yGrGy", "yyyyyy"], {"y": "#e8b04a", "G": "#5bbf4a", "r": "#d83a2a"}, 2),
 )
 
-CAST = [RAMANAN, PAPPU, MANAVALAN, MANOHARAN, THOMA, BEAN, JACK, SPIDER, IRON, BATMAN, JOKER, DEADPOOL]
+# Doctor Doom, special edition: green hood and cloak, iron mask with eye and mouth slits,
+# metal gauntlets, gold belt. His eyes flare when he casts.
+_doom = [
+    "....GGGGGGGG....",
+    "...GGGGGGGGGG...",
+    "..GGgMMMMMMgGG..",
+    "..GgMMMMMMMMgG..",
+    ".GGMmMMMMMMmMGG.",
+    ".GgMkWkMMkWkMgG.",
+    ".GgMMMMmmMMMMgG.",
+    ".GgMmMMmmMMmMgG.",
+    "..GgMMMMMMMMgG..",
+    "..GgMkkkkkkMgG..",
+    "..GGgMmMmMmgGG..",
+    "...GGgMMMMgGG...",
+    "..GGGGGGGGGGGG..",
+    "...MMGGYYGGMM...",
+    ".MMMMGGGGGGMMMM.",
+    "CMMMGGGGGGGGMMMC",
+    "CMmmMMMMMMMmGGMC",
+    "CGGGmmMMMMMMMmGC",
+    "CGGGYYYYYYYYYGGC",
+]
+_doom_glare = {5: ".GgMkVkMMkVkMgG."}
+DOOM = Character(
+    "doom", "Doctor Doom", "Marvel",
+    _doom,
+    {"G": "#2f7a3f", "g": "#1f5229", "C": "#173d20", "M": "#a6aeb8", "m": "#6f7883", "k": "#151515",
+     "W": "#f4f0e6", "V": "#7dff9a", "Y": "#d6a92f"},
+    {16: ".CGGGGGGGGGGGGC.", 17: ".CGGGGGGGGGGGGC.", 18: ".CGYYYYYYYYYYGC."}, "M", "m",
+    faces={
+        "grin": {},
+        "blink": {5: ".GgMkkkMMkkkMgG."},
+        "brows": _doom_glare,
+        "happy": _doom_glare,
+        "sleep": {5: ".GgMkkkMMkkkMgG."},
+        "worried": {4: ".GGMMmMMMMmMMGG."},
+        "shock": {5: ".GgkWWkMMkWWkgG."},
+    },
+    tags={"sorcery": {"rows": _doom_glare}, "sorcery2": {"rows": _doom_glare}},
+    signature=[("hip", "point", 0, -1, 0, "sorcery"), ("hip", "point", 0, -1, 0, "sorcery"),
+               ("up", "up", 0, -2, 0, "sorcery2"), ("pump", "pump", 0, -3, 0, "sorcery2"),
+               ("pump", "pump", 0, -3, 0, "sorcery2"), ("cross", "cross", 0, 0, 0)],
+    backdrop=([".ggg.", "gMMMg", "gkMkg", "gMMMg", ".gMg."], {"g": "#2f7a3f", "M": "#a6aeb8", "k": "#151515"}, 2),
+    special=True,
+)
+
+CAST = [RAMANAN, PAPPU, MANAVALAN, MANOHARAN, THOMA, BEAN, JACK, SPIDER, IRON, BATMAN, JOKER, DEADPOOL, DOOM]
 BY_KEY = {c.key: c for c in CAST}
 
 
